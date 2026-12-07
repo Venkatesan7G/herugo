@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Herugo — edit, convert and share documents privately</title>
+  <meta name="description" content="Edit, sign and redact PDFs in your browser. Convert and share them end-to-end encrypted. Open source.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body data-view="home">
+
+<!-- Icon set. Defined once, used everywhere via <use href="#i-…">. -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-pages" viewBox="0 0 24 24"><path d="M8 3h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M4 7v12a2 2 0 0 0 2 2h9"/></symbol>
+  <symbol id="i-sign" viewBox="0 0 24 24"><path d="M3 17c3.5 0 4-9 7-9s2.5 7 5 7c1.6 0 2.2-2 3-2s1.4 1 3 1"/><path d="M3 21h18"/></symbol>
+  <symbol id="i-stamp" viewBox="0 0 24 24"><path d="M6 21h12"/><path d="M5 17h14v-2a3 3 0 0 0-3-3h-1l.7-5A2 2 0 0 0 13.7 4h-3.4A2 2 0 0 0 8.3 7l.7 5H8a3 3 0 0 0-3 3Z"/></symbol>
+  <symbol id="i-redact" viewBox="0 0 24 24"><path d="M4 5h16v5H4z" fill="currentColor" stroke="none"/><path d="M4 14h10M4 18h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-compress" viewBox="0 0 24 24"><path d="M9 4v5H4M15 20v-5h5"/><path d="M4 20l5-5M20 4l-5 5"/></symbol>
+  <symbol id="i-clean" viewBox="0 0 24 24"><path d="M6 7h12l-1 13H7L6 7Z"/><path d="M4 7h16M10 4h4"/><path d="M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-inspect" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/><path d="M11 8v4M11 14.5v.5"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v11"/><path d="M8 10l4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"/></symbol>
+  <symbol id="i-rotl" viewBox="0 0 24 24"><path d="M4 9h7a5 5 0 1 1-5 5"/><path d="M4 5v4h4"/></symbol>
+  <symbol id="i-rotr" viewBox="0 0 24 24"><path d="M20 9h-7a5 5 0 1 0 5 5"/><path d="M20 5v4h-4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M6 7h12l-1 13H7L6 7Z"/><path d="M4 7h16M10 4h4"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V6M6 12l6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13M6 12l6 6 6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 10h8M8 14h5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6l7-3Z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <!-- badges for what a file contains -->
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M5 17l5-4 4 3 3-2 3 3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 .5l2-2a4 4 0 1 0-6-6l-1 1"/><path d="M14 11a4 4 0 0 0-6-.5l-2 2a4 4 0 1 0 6 6l1-1"/></symbol>
+  <symbol id="i-script" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></symbol>
+  <symbol id="i-attach" viewBox="0 0 24 24"><path d="M16 7l-6.5 6.5a2.5 2.5 0 0 0 3.5 3.5L20 10a4.5 4.5 0 0 0-6.5-6.5L6 11a6.5 6.5 0 0 0 9 9l5-5"/></symbol>
+  <symbol id="i-form" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 10h8M8 14h5"/></symbol>
+  <symbol id="i-hidden" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6Z"/><circle cx="12" cy="12" r="2.5"/><path d="M4 20L20 4"/></symbol>
+</svg>
+
+<!-- ─────────────── top bar ─────────────── -->
+<header class="bar">
+  <button id="goHome" class="brand" type="button">
+    <svg class="mark" width="18" height="18" aria-hidden="true"><use href="#i-shield"/></svg>
+    <span id="brandName">Herugo</span>
+  </button>
+
+  <div id="fileBar" class="fileBar" hidden>
+    <span id="fileName" class="fileName"></span>
+    <div id="badges" class="badges"></div>
+  </div>
+
+  <div class="barRight">
+    <button id="accountBtn" class="btn quiet" type="button" title="Accounts are coming soon">Account <span class="soon">soon</span></button>
+    <button id="download" class="btn primary" type="button" hidden>
+      <svg class="icon" width="18" height="18" aria-hidden="true"><use href="#i-export"/></svg> Download
+    </button>
+    <select id="theme" class="quiet" aria-label="Theme">
+      <option value="system">Auto</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  </div>
+</header>
+
+<!-- ─────────────── home ─────────────── -->
+<main id="home" class="home">
+  <section class="hero">
+    <div class="heroText">
+      <h1>Your PDFs, edited and shared without anyone else reading them.</h1>
+      <p class="lede">Sign, redact, merge and compress right here in your browser. When a file has to
+        travel, for a conversion or a share link, it is encrypted on your device first and the key never reaches us.</p>
+      <ul class="claims">
+        <li>No account</li><li>Editing stays on your device</li><li>Encrypted before any upload</li><li>Open source</li>
+      </ul>
+    </div>
+    <label class="dropzone" for="file" id="homeDrop">
+      <span class="dropIcon"><svg class="icon" width="28" height="28" aria-hidden="true"><use href="#i-export"/></svg></span>
+      <strong>Drop a file to start</strong>
+      <span class="micro">PDFs and photos open on this device. Office files are converted on our server, only after you agree.</span>
+      <span class="btn primary">Choose a file</span>
+    </label>
+    <input id="file" type="file" accept="application/pdf,.pdf,image/*,.docx,.doc,.odt,.rtf,.xlsx,.xls,.ods,.pptx,.ppt,.odp" multiple hidden>
+  </section>
+
+  <div class="tiles" id="tiles" aria-label="Tools"></div>
+
+  <section class="trust">
+    <article><h3>Nothing readable to trust us with</h3><p>Editing runs on your own device. Converting and sharing upload only data your browser has already encrypted, and shared files delete themselves when the link expires.</p></article>
+    <article><h3>Honest about the limits</h3><p>Black boxes alone don't hide text, drawn signatures aren't qualified signatures, and flattening makes text files bigger. Each tool says so, in plain words.</p></article>
+    <article><h3>Open to inspection</h3><p>The code is public, and every script this page runs is locked to its fingerprint when it's built: your browser refuses a file that was changed afterwards.</p></article>
+  </section>
+
+  <footer class="foot">
+    <span id="footBrand">Herugo <span class="micro">· test phase · no cookies, no tracking</span></span>
+    <span class="micro legalLinks"><a href="imprint.html">Imprint</a><a href="privacy.html">Privacy</a><a href="/.well-known/security.txt">Security</a></span>
+  </footer>
+</main>
+
+<!-- ─────────────── receive: someone opened a shared link ─────────────── -->
+<main id="receive" class="home" hidden>
+  <section class="hero rx">
+    <h1>A file was shared with you</h1>
+    <p class="lede">It is stored encrypted. Your browser decrypts it with the key in your link; our server never had that key.</p>
+    <div class="rxCard">
+      <p id="rxName" class="rxName">Checking the link…</p>
+      <p id="rxFacts" class="micro"></p>
+      <label class="field" id="rxKeyRow" hidden>Key (sent to you separately)<input id="rxKey" type="text" autocomplete="off" spellcheck="false"></label>
+      <label class="field" id="rxPassRow" hidden>Passphrase<input id="rxPass" type="password" autocomplete="off"></label>
+      <button id="rxOpen" class="btn primary wide" type="button" hidden>Download and decrypt</button>
+      <div id="rxProgress" class="progress" hidden><div class="meter"><span></span></div><p class="note"></p></div>
+      <div id="rxDone" class="grid2" hidden>
+        <button id="rxSave" class="btn primary" type="button">Save file</button>
+        <button id="rxEdit" class="btn" type="button">Open in editor</button>
+      </div>
+      <p id="rxError" class="note warn" hidden></p>
+    </div>
+    <button id="rxReport" class="btn quiet small" type="button" hidden>Report this file</button>
+    <p class="micro legalLinks"><a href="imprint.html">Imprint</a><a href="privacy.html">Privacy</a></p>
+  </section>
+</main>
+
+<!-- ─────────────── manage: the sender opened their manage link ─────────────── -->
+<main id="manage" class="home" hidden>
+  <section class="hero rx">
+    <h1>Your shared file</h1>
+    <p class="lede">Only this manage link can see this page. The file name is decrypted here, in your browser.</p>
+    <div class="rxCard">
+      <p id="mgName" class="rxName">Checking…</p>
+      <p id="mgFacts" class="micro"></p>
+      <label class="field" id="mgLinkRow" hidden>Share link<span class="linkRow"><input id="mgLink" type="text" readonly><button id="mgCopy" class="btn small" type="button">Copy</button></span></label>
+      <button id="mgDelete" class="btn danger wide" type="button" hidden>Delete now</button>
+      <p id="mgError" class="note warn" hidden></p>
+    </div>
+    <p class="micro legalLinks"><a href="imprint.html">Imprint</a><a href="privacy.html">Privacy</a></p>
+  </section>
+</main>
+
+<!-- ─────────────── editor ─────────────── -->
+<div id="editor" class="editor" hidden>
+  <aside class="pagesCol" aria-label="Pages">
+    <div class="pagesHead">
+      <label class="btn small" for="file">
+        <svg class="icon" width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg> Add
+      </label>
+      <button id="selAll" class="btn small quiet" type="button">All</button>
+      <button id="selNone" class="btn small quiet" type="button">None</button>
+    </div>
+    <ol id="thumbList" class="thumbList"></ol>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div class="viewbar" id="viewbar">
+      <button id="prev" class="ghost" type="button" title="Previous page"><svg class="icon" width="18" height="18"><use href="#i-left"/></svg></button>
+      <span id="pageNo" class="pill">—</span>
+      <button id="next" class="ghost" type="button" title="Next page"><svg class="icon" width="18" height="18"><use href="#i-right"/></svg></button>
+      <span class="sep"></span>
+      <button id="zoomOut" class="ghost" type="button" title="Zoom out"><svg class="icon" width="18" height="18"><use href="#i-minus"/></svg></button>
+      <select id="zoom" class="quiet" aria-label="Zoom">
+        <option value="fit">Fit page</option>
+        <option value="width">Fit width</option>
+        <option value="0.5">50%</option>
+        <option value="0.75">75%</option>
+        <option value="1">100%</option>
+        <option value="1.5">150%</option>
+        <option value="2">200%</option>
+        <option value="3">300%</option>
+        <option value="4">400%</option>
+      </select>
+      <button id="zoomIn" class="ghost" type="button" title="Zoom in"><svg class="icon" width="18" height="18"><use href="#i-plus"/></svg></button>
+    </div>
+    <div class="scroller" id="scroller">
+      <div id="previewWrap" class="previewWrap">
+        <canvas id="preview"></canvas>
+        <div id="sigBox" class="sigBox" hidden><img id="sigImg" alt="Signature"><span class="handle" id="sigHandle"></span></div>
+        <div id="redBox" class="redBox" hidden></div>
+      </div>
+    </div>
+    <div id="placeBar" class="placeBar" hidden>
+      <button id="placeOk" class="btn primary small" type="button">Place signature</button>
+      <button id="placeCancel" class="btn small" type="button">Cancel</button>
+    </div>
+  </main>
+
+  <nav id="rail" class="rail" aria-label="Tools"></nav>
+
+  <aside class="panel" id="panel">
+    <button id="panelClose" class="ghost sheetClose" type="button" aria-label="Close options"><span class="grip"></span></button>
+    <!-- Organise -->
+    <section class="task" data-task="pages">
+      <h2>Organise <span id="pageTag" class="tag"></span></h2>
+      <div class="grid2">
+        <button id="rotL" class="btn" type="button"><svg class="icon" width="18" height="18"><use href="#i-rotl"/></svg> Left</button>
+        <button id="rotR" class="btn" type="button"><svg class="icon" width="18" height="18"><use href="#i-rotr"/></svg> Right</button>
+        <button id="moveUp" class="btn" type="button"><svg class="icon" width="18" height="18"><use href="#i-up"/></svg> Up</button>
+        <button id="moveDown" class="btn" type="button"><svg class="icon" width="18" height="18"><use href="#i-down"/></svg> Down</button>
+      </div>
+      <button id="delPage" class="btn danger wide" type="button"><svg class="icon" width="18" height="18"><use href="#i-trash"/></svg> Delete page</button>
+      <p class="note">Drag the thumbnails to reorder. Tick pages to work on a few of them only.</p>
+    </section>
+
+    <!-- Sign -->
+    <section class="task" data-task="sign" hidden>
+      <h2>Sign <button class="info" data-info="sign" type="button" aria-label="About signing"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h2>
+      <div id="sigList" class="sigList"></div>
+      <div class="grid2">
+        <button id="drawSig" class="btn" type="button">Draw</button>
+        <label class="btn" for="sigFile">Upload</label>
+      </div>
+      <input id="sigFile" type="file" accept="image/*" hidden>
+      <label class="check"><input id="sigNoBg" type="checkbox" checked> Remove white background</label>
+      <p id="sigHint" class="note">Up to three signatures. Pick one, then click where it goes.</p>
+      <button id="unsign" class="btn wide" type="button">Remove signatures on this page</button>
+    </section>
+
+    <!-- Stamp -->
+    <section class="task" data-task="stamp" hidden>
+      <h2>Stamp <button class="info" data-info="stamp" type="button" aria-label="About stamping"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h2>
+      <label class="field">Watermark text<input id="wmText" type="text" maxlength="60" placeholder="e.g. Confidential"></label>
+      <label class="check"><input type="radio" name="wmScope" value="all" checked> All pages</label>
+      <label class="check"><input type="radio" name="wmScope" value="sel"> Ticked pages only</label>
+      <hr>
+      <label class="check"><input id="numOn" type="checkbox"> Page numbers</label>
+      <div class="grid2">
+        <select id="numPos" class="quiet">
+          <option value="bottom-center">Bottom centre</option>
+          <option value="bottom-right">Bottom right</option>
+          <option value="bottom-left">Bottom left</option>
+          <option value="top-right">Top right</option>
+          <option value="top-center">Top centre</option>
+        </select>
+        <select id="numFormat" class="quiet">
+          <option value="n">1</option>
+          <option value="n_of_total">1 / 10</option>
+          <option value="page_n">Page 1</option>
+        </select>
+      </div>
+      <label class="field">Start at <input id="numStart" type="number" value="1" min="0" max="9999"></label>
+    </section>
+
+    <!-- Redact -->
+    <section class="task" data-task="redact" hidden>
+      <h2>Redact <button class="info" data-info="redact" type="button" aria-label="About redaction"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h2>
+      <button id="redact" class="btn wide" type="button">Draw boxes</button>
+      <div class="grid2">
+        <button id="redactClear" class="btn" type="button">Clear boxes</button>
+        <select id="redactDpi" class="quiet" aria-label="Quality">
+          <option value="110">110 dpi</option>
+          <option value="150" selected>150 dpi</option>
+          <option value="300">300 dpi</option>
+        </select>
+      </div>
+      <p class="note warn">Every page of a redacted file becomes a picture on download, so the covered text is gone for good — and no longer selectable.</p>
+    </section>
+
+    <!-- Protect -->
+    <section class="task" data-task="protect" hidden>
+      <h2>Protect <button class="info" data-info="protect" type="button" aria-label="About passwords"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h2>
+      <label class="field">Password to open<input id="pwUser" type="password" autocomplete="off" placeholder="none"></label>
+      <label class="field">Owner password<input id="pwOwner" type="password" autocomplete="off" placeholder="same"></label>
+      <label class="check"><input id="pwPrint" type="checkbox" checked> Allow printing</label>
+      <label class="check"><input id="pwCopy" type="checkbox"> Allow copying text</label>
+      <p id="pwState" class="note">Downloads are unprotected.</p>
+    </section>
+
+    <!-- Compress -->
+    <section class="task" data-task="compress" hidden>
+      <h2>Compress <button class="info" data-info="compress" type="button" aria-label="About compressing"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h2>
+      <label class="field">Target size
+        <select id="target" class="quiet">
+          <option value="65536">64 KB</option>
+          <option value="204800" selected>200 KB</option>
+          <option value="512000">500 KB</option>
+          <option value="1048576">1 MB</option>
+          <option value="2097152">2 MB</option>
+          <option value="5242880">5 MB</option>
+          <option value="0">As small as sensible</option>
+        </select>
+      </label>
+      <button id="doCompress" class="btn primary wide" type="button">Compress and download</button>
+      <p id="compressOut" class="note">Shrinks the pictures inside the file. Text stays text.</p>
+      <hr>
+      <h3>Flatten <button class="info" data-info="flatten" type="button" aria-label="About flattening"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h3>
+      <div class="grid2">
+        <select id="flatDpi" class="quiet"><option value="72">72 dpi</option><option value="110" selected>110 dpi</option><option value="150">150 dpi</option></select>
+        <select id="flatQ" class="quiet"><option value="0.5">Small</option><option value="0.7" selected>Balanced</option><option value="0.85">Good</option></select>
+      </div>
+      <button id="flatten" class="btn wide" type="button">Flatten pages</button>
+      <p class="note">Every page becomes a picture. For scans and for documents you want to be certain contain nothing hidden.</p>
+    </section>
+
+    <!-- Convert (runs on the server, encrypted) -->
+    <section class="task" data-task="convert" hidden>
+      <h2>Convert <button class="info" data-info="convert" type="button" aria-label="About converting"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h2>
+      <div class="choices" role="radiogroup" aria-label="Convert to">
+        <label class="choice"><input type="radio" name="convertOp" value="ocr" checked><b>Searchable PDF</b><span>Reads the text in scans</span></label>
+        <label class="choice"><input type="radio" name="convertOp" value="to-word"><b>Word</b><span>A .docx you can edit</span></label>
+        <label class="choice"><input type="radio" name="convertOp" value="to-pdfa"><b>PDF/A</b><span>For long-term archiving</span></label>
+        <label class="choice"><input type="radio" name="convertOp" value="compress"><b>Smaller PDF</b><span>Strong compression for scans</span></label>
+      </div>
+      <label class="field" id="ocrLangRow">Language of the document
+        <select id="ocrLang" class="quiet">
+          <option value="eng">English</option>
+          <option value="deu">Deutsch</option>
+          <option value="eng+deu">English and Deutsch</option>
+        </select>
+      </label>
+      <button id="convertGo" class="btn primary wide" type="button">Convert</button>
+      <div id="convertProgress" class="progress" hidden><div class="meter"><span></span></div><p class="note"></p></div>
+      <p class="note serverNote">Runs on our server. Encrypted in your browser first, decrypted only in the server's memory while it converts, then deleted. After that, we can't decrypt it.</p>
+    </section>
+
+    <!-- Metadata -->
+    <section class="task" data-task="clean" hidden>
+      <h2>Metadata <button class="info" data-info="clean" type="button" aria-label="About metadata"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h2>
+      <button id="scanMeta" class="btn wide" type="button">Show what this file reveals</button>
+      <dl id="metaList" class="metaList"></dl>
+      <label class="check"><input id="stripMeta" type="checkbox"> Remove metadata from downloads</label>
+      <label class="check"><input id="stripExif" type="checkbox"> Re-encode scanned pages to drop EXIF inside them</label>
+      <p class="note">Nothing is changed unless you tick these.</p>
+    </section>
+
+    <!-- Share -->
+    <section class="task" data-task="share" hidden>
+      <h2>Share <button class="info" data-info="share" type="button" aria-label="About sharing"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h2>
+      <p class="note">Sends the document as it is now, with your changes.</p>
+      <div class="grid2">
+        <label class="field">Link expires
+          <select id="shareExpiry" class="quiet">
+            <option value="1h">in 1 hour</option>
+            <option value="1d" selected>in 1 day</option>
+            <option value="7d">in 7 days</option>
+          </select>
+        </label>
+        <label class="field">Downloads
+          <select id="shareMax" class="quiet">
+            <option value="1">1, then delete</option>
+            <option value="3">3</option>
+            <option value="10" selected>10</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">Passphrase<input id="sharePass" type="password" autocomplete="new-password" placeholder="optional"></label>
+      <label class="check"><input id="shareSplit" type="checkbox"> Give me the link and the key separately</label>
+      <label class="check"><input id="shareRemember" type="checkbox" checked> Keep this link in this browser</label>
+      <button id="shareGo" class="btn primary wide" type="button">Create encrypted link</button>
+      <p id="shareLimits" class="note">Without an account: files up to 25 MB, links for up to 7 days and 10 downloads, 2 links a day.</p>
+      <div id="shareProgress" class="progress" hidden><div class="meter"><span></span></div><p class="note"></p></div>
+      <div id="shareResult" class="shareResult" hidden>
+        <p id="sealed" class="sealed" aria-live="polite"></p>
+        <label class="field">Link<span class="linkRow"><input id="shareLink" type="text" readonly><button id="shareCopy" class="btn small" type="button">Copy</button></span></label>
+        <label class="field" id="shareKeyRow" hidden>Key, to send another way<span class="linkRow"><input id="shareKey" type="text" readonly><button id="shareCopyKey" class="btn small" type="button">Copy</button></span></label>
+        <p id="shareWhen" class="note"></p>
+        <label class="field">Manage link, for you only<span class="linkRow"><input id="shareManage" type="text" readonly><button id="shareCopyManage" class="btn small" type="button">Copy</button></span></label>
+        <p class="note">Keep it private: it shows how often the file was downloaded, gives out the share link again and lets you delete the file. Don't send it on.</p>
+        <button id="shareDelete" class="btn danger wide" type="button">Delete now</button>
+      </div>
+      <p id="shareNote" class="note">Encrypted in your browser before upload. The key is in the link after “#”, which browsers never send to us.</p>
+      <div id="savedBox" class="saved" hidden>
+        <h3>Your links in this browser</h3>
+        <ul id="savedList" class="savedList"></ul>
+        <p class="note">Kept only in this browser. Anyone using it can open them until they expire.</p>
+      </div>
+    </section>
+
+    <!-- Export -->
+    <section class="task" data-task="export" hidden>
+      <h2>Export <button class="info" data-info="export" type="button" aria-label="About exporting"><svg class="icon" width="16" height="16"><use href="#i-info"/></svg></button></h2>
+      <button id="exportAll" class="btn primary wide" type="button">PDF — all pages</button>
+      <button id="exportSel" class="btn wide" type="button">PDF — ticked pages (0)</button>
+      <hr>
+      <div class="grid2">
+        <select id="imgFormat" class="quiet"><option value="image/jpeg">JPG</option><option value="image/png">PNG</option></select>
+        <select id="imgDpi" class="quiet"><option value="96">96 dpi</option><option value="150" selected>150 dpi</option><option value="300">300 dpi</option></select>
+      </div>
+      <button id="toImages" class="btn wide" type="button">Pages → images</button>
+      <button id="toPics" class="btn wide" type="button">Extract pictures</button>
+      <button id="toText" class="btn wide" type="button">Extract text</button>
+      <hr>
+      <button id="clear" class="btn danger wide" type="button">Close file and clear</button>
+    </section>
+  </aside>
+</div>
+
+<!-- ─────────────── overlays ─────────────── -->
+<p id="toast" class="toast"><span id="toastText"></span><button id="toastX" type="button" aria-label="Dismiss"><svg class="icon" width="14" height="14"><use href="#i-close"/></svg></button></p>
+
+<dialog id="inspectDialog" class="sheet wide">
+  <div class="sheetHead">
+    <h3>What is inside this file</h3>
+    <button id="inspectClose" class="ghost" type="button" aria-label="Close"><svg class="icon" width="18" height="18"><use href="#i-close"/></svg></button>
+  </div>
+  <p>Things that are easy to miss in a PDF. This is a report of what is there; it can't tell you whether something is malicious.</p>
+  <div id="findings" class="findings"></div>
+  <button id="runScan" class="btn wide" type="button">Look again</button>
+</dialog>
+
+<dialog id="infoDialog" class="sheet">
+  <h3 id="infoTitle"></h3>
+  <p id="infoText"></p>
+  <button id="infoOk" class="btn primary" type="button">Got it</button>
+</dialog>
+
+<dialog id="accountDialog" class="sheet">
+  <h3>Accounts are coming</h3>
+  <p class="note">With an account you'll get higher limits and your share links on every device,
+    signed in with a passkey instead of a password. Until then, everything works without one:
+    your links stay in this browser and each has a manage link.</p>
+  <div class="grid2">
+    <span></span>
+    <button id="accountOk" class="btn primary" type="button">OK</button>
+  </div>
+</dialog>
+
+<dialog id="pwDialog" class="sheet">
+  <h3 id="pwTitle">This PDF is password protected</h3>
+  <p id="pwMsg" class="note">The password is used here in your browser only.</p>
+  <input id="pwInput" type="password" autocomplete="off" placeholder="Password">
+  <div class="grid2">
+    <button id="pwCancel" class="btn" type="button">Skip file</button>
+    <button id="pwOk" class="btn primary" type="button">Open</button>
+  </div>
+</dialog>
+
+<dialog id="uploadDialog" class="sheet">
+  <h3 id="uploadTitle">Convert on our server?</h3>
+  <p class="note">Office files can't be opened by a browser. It is encrypted here, sent to our server, decrypted only in its memory while it is converted to PDF, and then deleted.</p>
+  <div class="grid2">
+    <button id="uploadCancel" class="btn" type="button">Don't upload</button>
+    <button id="uploadOk" class="btn primary" type="button">Upload and convert</button>
+  </div>
+</dialog>
+
+<dialog id="reportDialog" class="sheet">
+  <h3>Report this file</h3>
+  <p>We can't see inside encrypted files, so reports are how abuse gets stopped. After a few reports the link is taken down.</p>
+  <label class="field">What is wrong with it?
+    <select id="reportReason">
+      <option value="malware">It contains malware</option>
+      <option value="phishing">It is phishing or a scam</option>
+      <option value="illegal">It is illegal content</option>
+      <option value="other">Something else</option>
+    </select>
+  </label>
+  <div class="grid2">
+    <button id="reportCancel" class="btn" type="button">Cancel</button>
+    <button id="reportOk" class="btn primary" type="button">Send report</button>
+  </div>
+</dialog>
+
+<dialog id="sigDialog" class="sheet">
+  <h3>Draw your signature</h3>
+  <canvas id="sigCanvas" width="500" height="180"></canvas>
+  <div class="grid3">
+    <button id="sigClear" class="btn" type="button">Clear</button>
+    <button id="sigCancel" class="btn" type="button">Cancel</button>
+    <button id="sigOk" class="btn primary" type="button">Use</button>
+  </div>
+</dialog>
+
+</body>
+</html>

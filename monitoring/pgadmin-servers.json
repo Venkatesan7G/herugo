@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "Herugo",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "herugo",
+      "Username": "postgres",
+      "SSLMode": "disable"
+    }
+  }
+}

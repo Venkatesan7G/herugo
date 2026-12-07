@@ -1,0 +1,170 @@
+# Caddy = the only public door. It does four jobs:
+#   1. HTTPS: Let's Encrypt for your domain (DOMAINS and TLS=acme in .env), or, on a
+#      LAN, its own certificates for whatever address the visitor typed (default)
+#   2. adds the security headers to every response
+#   3. serves the site from /srv (built into the image, every script hash-pinned)
+#   4. forwards /api/ to the app container on port 10007
+# Plus: JSON access logs without headers, tokens or full IPs, and metrics on :9180
+# for the monitoring network (not published on the host).
+# {$NAME:default} values come from the environment (compose passes them from .env);
+# the developer test also uses them to run this same file outside Docker.
+{
+	admin off # no admin API
+	skip_install_trust # don't touch the container's certificate store
+	# Caddy runs unprivileged, so it can't open 80/443 itself: it listens on 8080 (HTTPS)
+	# and 8081 (HTTP, only for Let's Encrypt and redirects); compose maps 443 and 80 to them.
+	https_port {$PORT:8080}
+	http_port {$HTTP_PORT:8081}
+	metrics # request counts and latency, served on :9180 below
+	# HTTP/1.1 and HTTP/2 only. HTTP/3 would need UDP open in every firewall on the way.
+	servers {
+		protocols h1 h2
+		# Slow clients don't get to hold connections open. 60 s for a body is
+		# about 20 KB/s for the largest request the API accepts.
+		timeouts {
+			read_header 10s
+			read_body 60s
+			idle 2m
+		}
+	}
+
+	# Caddy's other logs (errors, proxy warnings) can carry the whole request too:
+	# same rules as the access log below, so no header, full IP or file id is written.
+	log default {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>remote_port delete
+				request>remote_ip ip_mask 24 48
+				request>client_ip ip_mask 24 48
+				request>uri regexp ^/api/(files|jobs)/[^/?]+ /api/$1/:id
+				request>tls delete
+			}
+		}
+	}
+
+	# LAN mode only: certificates are made on demand, one per address that is actually
+	# used, by Caddy's own local authority. Caddy asks the app first whether an address
+	# is allowed (PUBLIC_HOSTS); that endpoint is only reachable inside Docker.
+	on_demand_tls {
+		ask http://{$APP:app:10007}/api/tls-ok
+	}
+}
+
+# Who may use the site (ACCESS in .env). "invite" (default) asks for the alpha user
+# name and password; caddy-start.sh writes the file imported here from
+# secrets/alpha_password. The legal pages stay open to everyone, as they must.
+(gate_invite) {
+	@private not path /imprint.html /privacy.html /style.css /favicon.svg /robots.txt /.well-known/security.txt
+	basic_auth @private {
+		import {$ALPHA_USERS:/tmp/alpha_users}
+	}
+}
+(gate_open) {
+}
+
+# How certificates are made. TLS=lan (default): Caddy's own authority, so browsers warn
+# once. TLS=acme: Let's Encrypt for the names in DOMAINS, renewed automatically; needs
+# the domain's DNS pointing here and ports 80 and 443 open.
+(tls_lan) {
+	tls internal {
+		on_demand
+		protocols tls1.3
+	}
+}
+(tls_acme) {
+	tls {$ACME_EMAIL:admin@example.com} {
+		protocols tls1.3
+	}
+}
+
+# DOMAINS empty: any address on the HTTPS port (LAN). Otherwise e.g. "herugo.com, www.herugo.com".
+{$DOMAINS:https://} {
+	import tls_{$TLS:lan}
+	import gate_{$ACCESS:invite}
+
+	# Access log: JSON on stdout → Vector → VictoriaLogs. Dropped before it's written:
+	# all request and response headers (X-Upload-Token and X-Manage-Token live there),
+	# the client port, and the last part of the IP (/24 for IPv4, /48 for IPv6).
+	# File and job ids in paths become ":id", so a log line can't be matched to a link.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+				request>remote_port delete
+				request>remote_ip ip_mask 24 48
+				request>client_ip ip_mask 24 48
+				request>uri regexp ^/api/(files|jobs)/[^/?]+ /api/$1/:id
+				request>tls delete
+				uuid delete # same value as request_id below
+				user_id delete
+			}
+		}
+	}
+	# The same id goes to the app (X-Request-ID) and into this line, so one search finds both.
+	log_append request_id {http.request.uuid}
+
+	# Writes are allowed only where the API takes ciphertext; everything else is
+	# GET-only. Browsers only ever send encrypted parts here.
+	@write {
+		not method GET HEAD
+		not path /api/files /api/files/* /api/jobs
+	}
+	respond @write 405
+
+	# One encrypted part is 1 MiB + 16 bytes; nothing the API accepts is bigger.
+	request_body /api/* {
+		max_size 1100KB
+	}
+
+	header {
+		-Server
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob: data:; style-src 'self'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types default"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Embedder-Policy "require-corp"
+		Cross-Origin-Resource-Policy "same-origin"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), usb=(), payment=()"
+		# Browsers remember to use HTTPS only (ignored for IP addresses). No "preload" until
+		# the domain is settled: that list is hard to get off.
+		Strict-Transport-Security "max-age=31536000"
+	}
+
+	# Only Caddy itself asks this (before making a certificate), directly inside Docker.
+	handle /api/tls-ok {
+		respond 404
+	}
+
+	# The API. Nothing it answers may be cached anywhere.
+	handle /api/* {
+		header Cache-Control "no-store"
+		reverse_proxy {$APP:app:10007} {
+			header_up X-Request-ID {http.request.uuid} # replaces anything a client sent
+			header_up -Authorization # the invite password is Caddy's business only
+		}
+	}
+
+	# The site. File names carry no version, so browsers revalidate every file
+	# (a cheap 304 when nothing changed) and a new release shows at once.
+	# "blob:" in worker-src above: the pdf.js worker is started from bytes whose
+	# hash the page has checked (site/viewer.js).
+	handle {
+		root * {$SITE:/srv}
+		encode zstd gzip
+		header Cache-Control "no-cache"
+		file_server
+	}
+}
+
+# Prometheus metrics for VictoriaMetrics. Port 9180 isn't published, and only the
+# monitoring network scrapes it.
+http://:{$METRICS_PORT:9180} {
+	metrics /metrics
+	log_skip
+}

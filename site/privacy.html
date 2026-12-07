@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Privacy policy (Datenschutzerklärung) — Herugo</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="doc">
+  <a class="back" href="./">← Herugo</a>
+  <h1>Privacy policy <span class="micro">(Datenschutzerklärung)</span></h1>
+  <p class="lead">Short version: what you edit stays on your device. What you share or convert is encrypted
+    on your device first, with a key we never receive. We set no cookies, use no analytics and load nothing
+    from other companies. Below is the long version, as the GDPR requires.</p>
+  <p class="micro">Last updated: <span class="todo">[DATE]</span></p>
+
+  <h2>1. Who is responsible</h2>
+  <p>The controller under the GDPR is the person named in the <a href="imprint.html">imprint</a>.
+    Email: <span class="todo">[privacy@herugo.com]</span>.</p>
+
+  <h2>2. Editing in your browser</h2>
+  <p>Opening, editing, signing, redacting, compressing and exporting PDFs happens in your browser. The file
+    is not sent to us, and we don't learn anything about it. You can check this in your browser's developer
+    tools (network tab).</p>
+
+  <h2>3. Sharing a file</h2>
+  <p>Your browser encrypts the file and its name, size and type (AES-256-GCM) before uploading. The key is
+    in the part of the link after “#”, which browsers never send to a server. We store:</p>
+  <ul>
+    <li>the encrypted file (padded, so we only learn its approximate size),</li>
+    <li>the encrypted name, size and type,</li>
+    <li>when it was created and expires, the download limit and how often it was downloaded,</li>
+    <li>whether a passphrase is set (not the passphrase),</li>
+    <li>a hash of the upload token and of the manage token (not the tokens).</li>
+  </ul>
+  <p>All of it is deleted when the link expires (at most 7 days), when the download limit is reached
+    (after a 10-minute grace period), when you delete it with the manage link, or after a takedown.
+    Legal basis: performing the service you asked for (Art. 6(1)(b) GDPR).</p>
+  <!-- When database backups exist (deploy/DEPLOY.md), add: records of deleted shares can remain in
+       encrypted backups for up to [N] days; they contain no key and no file. -->
+
+  <h2>4. Converting a file on our server</h2>
+  <p>Conversions (searchable PDF, Word, PDF/A, compression, Office → PDF) need programs a browser doesn't
+    have. Your browser encrypts the file with a one-time key that only our processing worker can unwrap.
+    The worker decrypts it in memory, the converter works on it in memory, the result is encrypted with your
+    key, and the uploaded file is deleted straight away. The encrypted result is kept for 15 minutes for your
+    browser to download, then deleted. While the job runs (usually seconds), the file exists unencrypted in
+    our server's memory. Legal basis: Art. 6(1)(b) GDPR.</p>
+
+  <h2>5. Server logs</h2>
+  <p>Our web server writes one line per request: time, method, the path with file ids removed, status and
+    duration. Your IP address is shortened before the line is written (the last part is removed: /24 for IPv4,
+    /48 for IPv6), and no request headers are recorded. These lines are kept for up to 14 days for operating
+    and securing the service. Legal basis: our legitimate interest in a working, secure service
+    (Art. 6(1)(f) GDPR).</p>
+
+  <h2>6. Protection against abuse</h2>
+  <ul>
+    <li><b>Limits per day.</b> To limit how many share links one person can create, we count requests per
+      IP address and per browser. We never store the IP address or the browser's id itself, only a hash made
+      with a random value that is replaced every day and then deleted, so counts can't be linked across days.
+      Counters are deleted after at most a day.</li>
+    <li><b>Proof of work.</b> Before an upload your browser solves a small computing puzzle. This involves
+      no personal data.</li>
+    <li><b>Reports.</b> When you report a file we store the link's id, the reason, the time and a daily
+      hash of your IP address (so one person can't report the same file several times), for 90 days.</li>
+  </ul>
+  <p>Legal basis: our legitimate interest in preventing abuse of the service (Art. 6(1)(f) GDPR).</p>
+
+  <h2>7. Storage in your browser, no cookies</h2>
+  <p>We set no cookies. Your browser keeps a few things in its local storage, on your device:</p>
+  <table>
+    <tr><th>What</th><th>Why</th><th>Until</th></tr>
+    <tr><td>a random id</td><td>counting share links per browser (section 6); made the first time you create a share</td><td>you clear your browser data</td></tr>
+    <tr><td>your links</td><td>only if you tick “Keep this link in this browser”</td><td>the link expires, or you delete it</td></tr>
+    <tr><td>light/dark theme</td><td>remembering your choice</td><td>you clear your browser data</td></tr>
+  </table>
+  <p>These are needed for functions you use, so no consent is required (§ 25(2) no. 2 TDDDG). We have no
+    access to your browser's storage; the random id is only sent along with uploads.</p>
+
+  <h2>8. No tracking, no third parties</h2>
+  <p>No analytics, no advertising, no social media plugins, no external fonts or scripts. Everything the
+    page loads comes from our own server.</p>
+
+  <h2>9. Who processes data for us</h2>
+  <p>Our servers are rented from Hetzner Online GmbH, Industriestr. 25, 91710 Gunzenhausen, Germany, and are
+    located in Germany. Hetzner processes data on our behalf under a data processing agreement
+    (Art. 28 GDPR). We don't transfer data to countries outside the EU.</p>
+
+  <h2>10. Your rights</h2>
+  <p>You have the right to access (Art. 15), rectification (Art. 16), erasure (Art. 17), restriction
+    (Art. 18), data portability (Art. 20) and to object to processing based on legitimate interest
+    (Art. 21). Because files are encrypted and IP addresses are shortened or hashed, we usually can't tell
+    which data belongs to you (Art. 11 GDPR); if you have a share's link or manage link, we can find that
+    share. You can delete a share yourself at any time with its manage link.</p>
+  <p>You can complain to a supervisory authority, for example the one responsible for us:
+    Thüringer Landesbeauftragter für den Datenschutz und die Informationsfreiheit (TLfDI), Erfurt.
+    <span class="todo">[Check the authority for your registered address.]</span></p>
+
+  <h2>11. What encryption can't do</h2>
+  <ul>
+    <li>Anyone who has a full share link can open the file until it expires; treat links like the file itself.</li>
+    <li>We can't protect a device that is compromised (malware, malicious browser extensions).</li>
+    <li>During a conversion the file is briefly unencrypted in our server's memory (section 4).</li>
+  </ul>
+
+  <h2>12. Changes</h2>
+  <p>When the service changes, this page changes with it. The date at the top shows the current version.</p>
+</main>
+</body>
+</html>

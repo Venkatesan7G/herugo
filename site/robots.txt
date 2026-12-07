@@ -1,0 +1,4 @@
+# Share and manage links carry their keys after "#", which never reaches a server
+# or a crawler. Nothing here needs hiding from search engines.
+User-agent: *
+Allow: /

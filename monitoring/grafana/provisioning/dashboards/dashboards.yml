@@ -1,0 +1,10 @@
+# Dashboards come from the image (monitoring/grafana/dashboards). Edits made in the
+# UI are lost when the container is recreated: change the JSON file instead.
+apiVersion: 1
+providers:
+  - name: herugo
+    folder: Herugo
+    type: file
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/dashboards

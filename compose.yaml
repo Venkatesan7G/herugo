@@ -1,0 +1,500 @@
+name: herugo
+
+# Bring-up (see README):   cp .env.example .env        settings, no secrets
+#                          docker compose --profile tools run --rm init-secrets
+#                          docker compose up -d --build
+#                          docker compose run --rm doctor
+# Logs and metrics:        Grafana on http://127.0.0.1:3000 (on a server: ssh -L 3000:127.0.0.1:3000)
+# Resources live:          docker compose --profile tools run --rm usage
+#
+# Secrets are files in ./secrets (made by init-secrets), mounted only into the
+# containers that list them, at /run/secrets/<name>. None is an environment variable.
+#
+# Networks — who can talk to whom:
+#   edge        caddy ↔ the internet. Only caddy.
+#   internal    caddy ↔ app.                                              no internet
+#   data        app, worker ↔ postgres, garage.                            no internet
+#   process     worker ↔ converter. Only the worker can hand it a file.    no internet
+#   scrape      victoriametrics ↔ the metrics ports of app, worker, caddy   no internet
+#               and postgres-exporter. Nothing else of the monitoring stack.
+#   monitoring  the monitoring containers: vector → victorialogs,           no internet
+#               victoriametrics ↔ cadvisor/node-exporter, grafana reads both.
+#               app, worker and caddy are NOT on it, so they can't reach the logs.
+#   dockerapi   cadvisor ↔ docker-proxy (read-only container list).        no internet
+#   ops         grafana (and pgadmin when started), so their ports can be published
+#               on 127.0.0.1.
+#   alerts-out  alertmanager only: it has to reach Slack.
+
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:                      # rotated, so logs never fill the disk
+    driver: json-file
+    # "labels" writes the service name into every line; that's how Vector tells them apart.
+    options: { max-size: "10m", max-file: "3", labels: "com.docker.compose.service" }
+
+x-backend-env: &backend-env
+  # The app's own role: reads and writes rows, can't change the schema or roles.
+  DATABASE_URL: "postgresql://herugo_app@postgres:5432/herugo"
+  DB_PASSWORD_FILE: /run/secrets/pg_app_password
+  # Garage on this server by default. Another S3 (Hetzner Object Storage) needs these
+  # three in .env, the two key files replaced, and a way out to the internet (see DEPLOY.md).
+  S3_ENDPOINT: "${S3_ENDPOINT:-http://garage:3900}"
+  S3_REGION: "${S3_REGION:-garage}"
+  S3_BUCKET: "${S3_BUCKET:-herugo}"
+  S3_KEY_ID_FILE: /run/secrets/s3_key_id
+  S3_SECRET_FILE: /run/secrets/s3_secret
+  CONVERTER_URL: "http://converter:8080"
+  PUBLIC_HOSTS: "${PUBLIC_HOSTS:-}"
+  STORAGE_CAP_GB: "${STORAGE_CAP_GB:-20}"     # all stored files together; uploads stop above it
+
+x-backend-secrets: &backend-secrets [pg_app_password, s3_key_id, s3_secret]
+
+services:
+  # ---- base layer: storage. Everything else waits until these are healthy. ----
+  postgres:
+    <<: *hardened
+    image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    read_only: true
+    user: "70:70"                 # the image's postgres user; no root, no capabilities needed
+    environment:
+      POSTGRES_DB: herugo
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password   # superuser: db-init (and pgAdmin) only
+    secrets: [postgres_password]
+    # Small server, small settings. Statements slower than 500 ms are logged, but
+    # never their parameter values (ids, hashes).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - max_connections=60
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+    healthcheck:
+      # -h: over TCP, so the temporary server of the first start doesn't count as ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "herugo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres:/var/lib/postgresql   # records only: ciphertext lives in garage, keys nowhere
+    tmpfs: ["/var/run/postgresql:mode=1777", "/tmp"]
+    shm_size: 128m
+    mem_limit: 512m
+    networks: [data]
+
+  # Roles, schema and grants, then exits. The only user of the superuser password.
+  db-init:
+    <<: *hardened
+    build: .
+    read_only: true
+    restart: "no"
+    command: ["python", "-m", "app.migrate"]
+    healthcheck: { disable: true }
+    environment:
+      POSTGRES_ADMIN_URL: "postgresql://postgres@postgres:5432/herugo"
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      PG_APP_PASSWORD_FILE: /run/secrets/pg_app_password
+      PG_MONITOR_PASSWORD_FILE: /run/secrets/pg_monitor_password
+    secrets: [postgres_password, pg_app_password, pg_monitor_password]
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+
+  garage:
+    <<: *hardened
+    build: ./storage             # Garage v2.6.0, started with its keys read from secret files
+    read_only: true
+    # Lays out the single node and creates the bucket and the app's key from the
+    # secret files on first start, so the app and Garage always hold the same keys.
+    environment:
+      GARAGE_RPC_SECRET_FILE: /run/secrets/garage_rpc_secret
+      GARAGE_ADMIN_TOKEN_FILE: /run/secrets/garage_admin_token
+      GARAGE_DEFAULT_BUCKET: "herugo"
+      # The secret files are readable by any user inside a container that mounts them
+      # (see app/secrets_init.py; on the host ./secrets is root-only). Garage refuses
+      # to start on such files unless told this is intended.
+      GARAGE_ALLOW_WORLD_READABLE_SECRETS: "true"
+    secrets: [garage_rpc_secret, garage_admin_token, s3_key_id, s3_secret]
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data   # ciphertext only
+    mem_limit: 512m
+    networks: [data]
+
+  # ---- the converter: OCR, PDF → Word, Office → PDF, PDF/A, compression ----
+  # LibreOffice, OCRmyPDF/Tesseract, Ghostscript and pdf2docx behind a small HTTP
+  # server (converter/). Only the worker can reach it; it has no internet.
+  converter:
+    <<: *hardened
+    build: ./converter
+    read_only: true
+    # Its scratch space is RAM: files it converts never touch a disk.
+    tmpfs: ["/tmp:size=1g,mode=1777"]
+    mem_limit: 2g
+    cpus: 3.0                    # a heavy document can't take the whole server
+    pids_limit: 256
+    networks: [process]
+
+  # ---- our code: one image, two commands ----
+  app:
+    <<: *hardened
+    build: .
+    read_only: true
+    expose: ["10007"]
+    environment: *backend-env
+    secrets: *backend-secrets
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      garage: { condition: service_healthy }
+    networks: [internal, data, scrape]          # metrics on :9100
+
+  worker:
+    <<: *hardened
+    build: .
+    read_only: true
+    command: ["python", "-m", "app.worker"]
+    healthcheck: { disable: true }
+    environment: *backend-env
+    secrets: *backend-secrets
+    tmpfs: [/tmp]
+    mem_limit: 768m               # a 100 MB job holds several copies at its peak
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      garage: { condition: service_healthy }
+      converter: { condition: service_started }
+    networks: [data, process, scrape]           # metrics on :9100
+
+  # ---- the front door ----
+  caddy:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: caddy.Dockerfile
+    read_only: true
+    # LAN (default): HTTPS on 8080, nothing on 80.
+    # Server with a domain (.env): PUBLIC_PORT=443, PUBLIC_HTTP_PORT=80, TLS=acme, DOMAINS=…
+    ports:
+      - "${PUBLIC_PORT:-8080}:8080"
+      - "${PUBLIC_HTTP_PORT:-127.0.0.1:8081}:8081"
+    environment:
+      # Never empty: Caddy only applies its own default when the variable is unset.
+      DOMAINS: "${DOMAINS:-https://}"
+      TLS: "${TLS:-lan}"
+      ACME_EMAIL: "${ACME_EMAIL:-}"
+      # invite (default): user name and password from secrets/alpha_password. open: no gate.
+      ACCESS: "${ACCESS:-invite}"
+      ALPHA_USER: "${ALPHA_USER:-herugo}"
+    secrets: [alpha_password]
+    volumes:
+      - caddy_data:/var/lib/caddy     # its local CA, or the Let's Encrypt certificates
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    depends_on:
+      app: { condition: service_healthy }
+    networks: [edge, internal, scrape]          # metrics on :9180
+
+  # ---- monitoring: every container's logs and metrics, kept on this server ----
+  # Logs: Docker's log files → vector (cleans them) → victorialogs, 14 days / 5 GB max.
+  # Metrics: victoriametrics scrapes every 15 s and keeps 30 days. vmalert checks the
+  # rules in monitoring/alerts.yml. grafana shows both, only on 127.0.0.1.
+  victorialogs:
+    <<: *hardened
+    image: victoriametrics/victoria-logs:v1.55.0@sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
+    read_only: true
+    command:
+      - -storageDataPath=/vlogs
+      - -retentionPeriod=14d
+      - -retention.maxDiskSpaceUsageBytes=5GiB
+      - -loggerFormat=json
+    volumes: [victorialogs:/vlogs]
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    networks: [monitoring]
+
+  vector:
+    <<: *hardened
+    image: timberio/vector:0.62.0-distroless-libc@sha256:22100806cedabab3768edd6ac919be1a3a026b1020c5b280174a54573572db9d
+    read_only: true
+    user: "0:0"                   # Docker's log files belong to root (no capabilities, though)
+    volumes:
+      - ./monitoring/vector.yaml:/etc/vector/vector.yaml:ro
+      - ${DOCKER_DATA_ROOT:-/var/lib/docker}/containers:/var/lib/docker/containers:ro
+      - vector_data:/var/lib/vector
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    depends_on: [victorialogs]
+    networks: [monitoring]
+
+  victoriametrics:
+    <<: *hardened
+    image: victoriametrics/victoria-metrics:v1.157.0@sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20
+    read_only: true
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=30d
+      - -promscrape.config=/etc/victoriametrics/scrape.yml
+      - -vmalert.proxyURL=http://vmalert:8880      # Grafana lists the alert rules through this
+      # Deleting series needs a key; this one is a fresh random value nobody knows,
+      # so the scrape targets (which can reach this port) can read metrics, not delete them.
+      - -deleteAuthKey=file:///proc/sys/kernel/random/uuid
+      - -loggerFormat=json
+    volumes:
+      - ./monitoring/scrape.yml:/etc/victoriametrics/scrape.yml:ro
+      - victoriametrics:/storage
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    networks: [monitoring, scrape]
+
+  vmalert:
+    <<: *hardened
+    image: victoriametrics/vmalert:v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
+    read_only: true
+    command:
+      - -rule=/etc/vmalert/alerts.yml
+      - -datasource.url=http://victoriametrics:8428
+      - -remoteWrite.url=http://victoriametrics:8428   # alert state → Grafana can graph it
+      - -remoteRead.url=http://victoriametrics:8428    # and it survives restarts
+      - -evaluationInterval=30s
+      - -notifier.url=http://alertmanager:9093     # → Slack
+      - -external.url=http://127.0.0.1:3000
+      - -loggerFormat=json
+    volumes: [./monitoring/alerts.yml:/etc/vmalert/alerts.yml:ro]
+    mem_limit: 128m
+    depends_on: [victoriametrics]
+    networks: [monitoring]
+
+  # Postgres statistics (connections, table sizes, dead rows) as metrics, with a
+  # role that can read statistics and nothing else.
+  postgres-exporter:
+    <<: *hardened
+    image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+    read_only: true
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/herugo?sslmode=disable"
+      DATA_SOURCE_USER: herugo_monitor
+      DATA_SOURCE_PASS_FILE: /run/secrets/pg_monitor_password
+    secrets: [pg_monitor_password]
+    mem_limit: 64m
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+    networks: [data, scrape]
+
+  # Container CPU, memory, network. Stats come from /sys (cgroups); names and labels
+  # from docker-proxy. It doesn't see the host's files or Docker's state directory
+  # (that holds every container's environment). The catch: through the proxy it can
+  # inspect containers, and inspect shows their environment variables. See README.
+  # If the container panels stay empty on your Docker, add back
+  # "${DOCKER_DATA_ROOT:-/var/lib/docker}:/var/lib/docker:ro" below.
+  cadvisor:
+    <<: *hardened
+    image: ghcr.io/google/cadvisor:v0.60.6
+    read_only: true
+    command:
+      - --docker=tcp://docker-proxy:2375
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.service
+      - --enable_metrics=cpu,memory,network,diskIO,oom_event
+    volumes:
+      - /sys:/sys:ro
+    mem_limit: 256m
+    depends_on: [docker-proxy]
+    networks: [monitoring, dockerapi]
+
+  # Lets cadvisor (and the usage tool) list and inspect containers and read disk usage,
+  # and nothing else: no start, stop, exec, create or any other write (POST=0).
+  docker-proxy:
+    <<: *hardened
+    image: tecnativa/docker-socket-proxy:3.4@sha256:027f9fa5ee70be5836eeaa10ce889d7a83f34a8db16a7f412818b92997e0beab
+    read_only: true
+    environment:
+      CONTAINERS: 1
+      INFO: 1
+      SYSTEM: 1                   # GET /system/df: image, volume and container sizes
+      POST: 0
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    tmpfs: [/tmp, /run]
+    mem_limit: 64m
+    networks: [dockerapi]
+
+  # The machine itself: CPU, memory, disk space.
+  node-exporter:
+    <<: *hardened
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+    read_only: true
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($$|/)
+    volumes: ["/:/host:ro,rslave"]
+    mem_limit: 64m
+    networks: [monitoring]
+
+  grafana:
+    <<: *hardened
+    build: ./monitoring/grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"       # no calls home
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_LOG_MODE: console
+      GF_LOG_CONSOLE_FORMAT: json
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/herugo.json
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"     # never public: use an SSH tunnel
+    secrets: [grafana_password]
+    volumes: [grafana:/var/lib/grafana]
+    tmpfs: [/tmp]
+    mem_limit: 384m
+    depends_on: [victoriametrics, victorialogs]
+    networks: [monitoring, ops]
+
+  # Sends firing alerts to Slack. The only monitoring container with a way out.
+  alertmanager:
+    <<: *hardened
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    read_only: true
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=          # one instance, no clustering
+      - --log.format=json
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager:/alertmanager
+    secrets: [slack_webhook_url]
+    mem_limit: 64m
+    networks: [monitoring, alerts-out]
+
+  # ---- tools, started only when asked ----
+  # Makes the secret files in ./secrets, once (kept on re-runs). No network at all.
+  init-secrets:
+    <<: *hardened
+    build: .
+    profiles: [tools]
+    restart: "no"
+    user: "0:0"                  # writes root-owned files; still no capabilities
+    command: ["python", "-m", "app.secrets_init"]
+    network_mode: none
+    healthcheck: { disable: true }
+    volumes: ["./secrets:/secrets"]
+    environment:                 # moving an older install: values still in .env are taken over
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
+      PG_APP_PASSWORD: "${PG_APP_PASSWORD:-}"
+      PG_MONITOR_PASSWORD: "${PG_MONITOR_PASSWORD:-}"
+      S3_KEY_ID: "${S3_KEY_ID:-}"
+      S3_SECRET: "${S3_SECRET:-}"
+      GARAGE_RPC_SECRET: "${GARAGE_RPC_SECRET:-}"
+      GARAGE_ADMIN_TOKEN: "${GARAGE_ADMIN_TOKEN:-}"
+      GRAFANA_PASSWORD: "${GRAFANA_PASSWORD:-}"
+      SLACK_WEBHOOK_URL: "${SLACK_WEBHOOK_URL:-}"
+      ALPHA_PASSWORD: "${ALPHA_PASSWORD:-}"
+
+  # CPU, memory, network, disk per container, live, with min/max since it started:
+  #   docker compose --profile tools run --rm usage                 (every 5 s, Ctrl+C to stop)
+  #   docker compose --profile tools run --rm usage --csv /out/run1.csv   (also writes ./usage/run1.csv)
+  usage:
+    <<: *hardened
+    build: .
+    profiles: [tools]
+    restart: "no"
+    user: "0:0"                  # to write the CSV into ./usage; still no capabilities
+    entrypoint: ["python", "-m", "app.usage"]
+    command: ["--watch", "5"]
+    healthcheck: { disable: true }
+    environment:
+      DOCKER_API: http://docker-proxy:2375
+      METRICS_URL: http://victoriametrics:8428
+    volumes: ["./usage:/out"]
+    depends_on: [docker-proxy]
+    networks: [dockerapi, monitoring]
+
+  # pgAdmin, to look at the database: docker compose --profile tools up -d pgadmin
+  # then http://127.0.0.1:5050. The Herugo server is pre-filled; log in to pgAdmin and
+  # to the server with secrets/postgres_password. Stop it when done: docker compose stop pgadmin
+  pgadmin:
+    image: dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
+    profiles: [tools]
+    environment:
+      PGADMIN_DEFAULT_EMAIL: "${PGADMIN_EMAIL:-admin@example.com}"
+      PGADMIN_DEFAULT_PASSWORD_FILE: /run/secrets/postgres_password   # same as the superuser's
+      PGADMIN_LISTEN_PORT: "5050"
+      PGADMIN_DISABLE_POSTFIX: "true"
+      PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED: "False"
+      PGADMIN_SERVER_JSON_FILE: /pgadmin4/servers.json
+    secrets: [postgres_password]
+    ports: ["127.0.0.1:5050:5050"]
+    volumes:
+      - ./monitoring/pgadmin-servers.json:/pgadmin4/servers.json:ro
+      - pgadmin:/var/lib/pgadmin
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3", labels: "com.docker.compose.service" }
+    depends_on: [postgres]
+    networks: [data, ops]
+
+  # ---- checks everything with the app's own credentials: docker compose run --rm doctor
+  doctor:
+    build: .
+    profiles: [tools]
+    command: ["python", "-m", "app.doctor"]
+    healthcheck: { disable: true }
+    environment: *backend-env
+    secrets: *backend-secrets
+    networks: [data, process]
+
+networks:
+  edge: {}
+  internal: { internal: true }
+  data: { internal: true }
+  process: { internal: true }
+  scrape: { internal: true }
+  monitoring: { internal: true }
+  dockerapi: { internal: true }
+  ops: {}
+  alerts-out: {}
+
+secrets:
+  postgres_password:   { file: ./secrets/postgres_password }
+  pg_app_password:     { file: ./secrets/pg_app_password }
+  pg_monitor_password: { file: ./secrets/pg_monitor_password }
+  s3_key_id:           { file: ./secrets/s3_key_id }
+  s3_secret:           { file: ./secrets/s3_secret }
+  garage_rpc_secret:   { file: ./secrets/garage_rpc_secret }
+  garage_admin_token:  { file: ./secrets/garage_admin_token }
+  grafana_password:    { file: ./secrets/grafana_password }
+  slack_webhook_url:   { file: ./secrets/slack_webhook_url }
+  alpha_password:      { file: ./secrets/alpha_password }
+
+volumes:
+  postgres: {}
+  alertmanager: {}
+  pgadmin: {}
+  caddy_data: {}
+  garage_meta: {}
+  garage_data: {}
+  victorialogs: {}
+  victoriametrics: {}
+  vector_data: {}
+  grafana: {}

@@ -1,0 +1,17 @@
+# Weekly pull requests for new versions: Python (hash-pinned), npm (the vendored
+# libraries: rerun `node scripts/vendor.mjs` in the PR), Dockerfile base images and
+# the images in compose.yaml. Nothing updates itself; every change is a PR to review.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directories: ["/", "/converter"]
+    schedule: { interval: weekly }
+  - package-ecosystem: npm
+    directory: "/"
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directories: ["/", "/converter", "/monitoring/grafana", "/storage"]
+    schedule: { interval: weekly }
+  - package-ecosystem: docker-compose
+    directory: "/"
+    schedule: { interval: weekly }

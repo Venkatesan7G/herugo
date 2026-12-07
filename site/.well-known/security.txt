@@ -1,0 +1,6 @@
+# Found a security problem? Please tell us before telling anyone else.
+# We reply within a few days and credit you if you want. RFC 9116.
+Contact: mailto:security@herugo.com
+Expires: 2027-09-30T00:00:00.000Z
+Preferred-Languages: en, de
+Canonical: https://herugo.com/.well-known/security.txt

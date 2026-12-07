@@ -1,0 +1,10 @@
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+.env
+logs/
+tests/sandbox/sample.pdf
+secrets/
+compose.override.yaml
+usage/

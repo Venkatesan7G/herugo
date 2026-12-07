@@ -1,0 +1,8 @@
+# Everything here runs on Linux: keep LF line endings on every machine.
+* text=auto eol=lf
+*.sh text eol=lf
+*.woff2 binary
+*.wasm binary
+*.pfb binary
+*.ttf binary
+*.bcmap binary

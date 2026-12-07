@@ -1,0 +1,182 @@
+# Alert rules, evaluated by vmalert every 30 s against VictoriaMetrics.
+# Firing alerts show in Grafana (dashboard "Herugo", and Alerting → Alert rules) and
+# go to Slack through Alertmanager (monitoring/alertmanager.yml).
+#
+# Check this file: docker compose run --rm vmalert -rule=/etc/vmalert/alerts.yml -dryRun
+
+groups:
+  - name: deletion
+    rules:
+      - alert: PurgeLagging
+        expr: max(herugo_purge_lag_seconds) > 600
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Files are more than 10 minutes past their deletion time"
+          fix: "Worker logs: service:worker level:warning. Storage down? docker compose run --rm doctor"
+
+      - alert: PurgeStalled
+        expr: time() - max(herugo_purge_last_success_timestamp_seconds) > 300
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "The purge loop hasn't finished a pass for 5 minutes"
+          fix: "docker compose ps worker; logs: service:worker"
+
+  - name: services
+    rules:
+      - alert: ServiceDown
+        expr: up{job="herugo"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} isn't answering"
+          fix: "docker compose ps; docker compose logs --tail 50 {{ $labels.service }}"
+
+      - alert: PostgresDown
+        expr: pg_up == 0 or up{job="postgres"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Postgres isn't answering: no uploads, downloads or deletions"
+          fix: "docker compose ps postgres; docker compose logs --tail 50 postgres"
+
+      - alert: PostgresConnectionsHigh
+        expr: sum(pg_stat_database_numbackends) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Postgres is using more than 80% of its connections"
+          fix: "Check DB_POOL_SIZE per process; PgBouncer only if this keeps happening"
+
+      - alert: ContainerRestarted
+        expr: changes(container_start_time_seconds{service!=""}[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} restarted in the last 15 minutes"
+          fix: "Logs just before the restart: service:{{ $labels.service }}"
+
+      - alert: ContainerOutOfMemory
+        expr: increase(container_oom_events_total{service!=""}[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} was killed for using too much memory"
+          fix: "Raise mem_limit in compose.yaml, or find what grew (dashboard: memory by container)"
+
+      - alert: ContainerNearMemoryLimit
+        expr: |
+          container_memory_working_set_bytes{service!=""}
+            / (container_spec_memory_limit_bytes{service!=""} > 0) > 0.9
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} is above 90% of its memory limit"
+
+  - name: requests
+    rules:
+      - alert: ServerErrors
+        expr: |
+          sum(rate(herugo_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(herugo_http_requests_total[5m])) > 0.05
+          and sum(increase(herugo_http_requests_total[5m])) > 20
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 5% of API requests fail with a server error"
+          fix: "Logs: service:app level:(warning OR error)"
+
+      - alert: StorageErrors
+        expr: sum by (backend) (increase(herugo_storage_errors_total[5m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The app can't reach {{ $labels.backend }}"
+          fix: "docker compose run --rm doctor"
+
+  - name: abuse
+    rules:
+      - alert: FileReported
+        expr: sum(increase(herugo_reports_total[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Someone reported a shared file"
+          fix: "Check your abuse mailbox. To remove a link: docker compose exec app python -m app.takedown <link> --yes"
+
+      - alert: StorageCapReached
+        expr: sum(increase(herugo_rate_limited_total{bucket="storage-full"}[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Uploads are refused: stored files reached STORAGE_CAP_GB"
+          fix: "Grafana: uploads and disk. Someone filling it? Check 429s; raise the cap only if the disk allows."
+
+  - name: processing
+    rules:
+      - alert: JobsFailing
+        expr: |
+          sum(increase(herugo_jobs_total{result="failed"}[15m]))
+            / sum(increase(herugo_jobs_total[15m])) > 0.2
+          and sum(increase(herugo_jobs_total[15m])) >= 5
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 20% of conversions failed with an unexpected error"
+          fix: "Logs: service:worker level:error"
+
+      - alert: ConverterUnavailable
+        expr: sum(increase(herugo_converter_errors_total{kind=~"unreachable|timeout"}[10m])) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "The converter is timing out or unreachable"
+          fix: "docker compose ps converter; logs: service:converter"
+
+  - name: host
+    rules:
+      - alert: DiskFilling
+        expr: |
+          1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs"} > 0.8
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.mountpoint }} is more than 80% full"
+          fix: "docker system df; old images: docker image prune"
+
+      - alert: HostLowMemory
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 10% of the server's memory is free"
+
+  - name: traffic
+    # Hetzner bills outgoing traffic above 20 TB a month (€1 per TB). All public
+    # traffic leaves through Caddy, so its outgoing bytes are the number to watch.
+    rules:
+      - alert: TrafficUnusuallyHigh
+        expr: sum(increase(container_network_transmit_bytes_total{service="caddy"}[1h])) > 20e9
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 20 GB left the server in the last hour (a full month at this rate is ~14 TB)"
+          fix: "Grafana: requests by route; service:caddy in the logs. A flood? Block it in the Hetzner firewall"
+
+      - alert: TrafficBudgetAtRisk
+        expr: sum(increase(container_network_transmit_bytes_total{service="caddy"}[24h])) > 500e9
+        labels: { severity: critical }
+        annotations:
+          summary: "More than 500 GB left the server in 24 hours: at this rate the free 20 TB is used up within the month"
+          fix: "Find the source (logs, requests by route). If it's an attack and it won't stop: docker compose stop caddy"
+
+  - name: logs
+    rules:
+      - alert: ErrorsLogged
+        expr: sum by (service, level) (increase(herugo_log_messages_total{level=~"error|critical"}[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} logged errors in the last 10 minutes"
+          fix: "Logs: service:{{ $labels.service }} level:error"
+
+      - alert: LogShippingFailing
+        expr: sum(increase(vector_component_errors_total[10m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Vector can't read or ship some logs"
+          fix: "docker compose logs --tail 50 vector"

@@ -1,0 +1,95 @@
+# Vector: reads every container's log file, cleans each line, ships it to VictoriaLogs.
+#
+# It reads Docker's json-file logs straight from disk (mounted read-only). No Docker
+# socket: that API would let it read every container's environment, secrets included.
+# Docker writes the compose service name into each line (logging option "labels" in
+# compose.yaml), which is all we need to tell containers apart.
+#
+# Check this file: docker compose run --rm vector validate --no-environment /etc/vector/vector.yaml
+
+data_dir: /var/lib/vector          # remembers how far it read, so restarts don't resend
+api:
+  enabled: false
+
+sources:
+  docker_files:
+    type: file
+    include: ["/var/lib/docker/containers/*/*-json.log"]    # the host's dir, mounted read-only
+    read_from: beginning             # first start: take what's there; then resume from the checkpoint
+    ignore_older_secs: 86400
+
+  vector_metrics:
+    type: internal_metrics
+
+transforms:
+  clean:
+    type: remap
+    inputs: [docker_files]
+    source: |
+      raw = parse_json(string!(.message)) ?? {}
+      line = strip_whitespace(string(raw.log) ?? "")
+      attrs = object(raw.attrs) ?? {}
+      out = {
+        "service": string(attrs."com.docker.compose.service") ?? "unknown",
+        "stream": string(raw.stream) ?? "",
+        "timestamp": parse_timestamp(string(raw.time) ?? "", "%+") ?? now(),
+      }
+
+      # Our code, Caddy, Victoria* and Grafana log JSON: keep their fields.
+      msg = line
+      fields, err = parse_json(line)
+      if err == null && is_object(fields) {
+        f = object!(fields)
+        out = merge(f, out)
+        msg = string(f.msg) ?? string(f.message) ?? line
+        out = remove!(out, ["msg"])
+        lvl = downcase(string(f.level) ?? string(f.lvl) ?? "info")
+        # One spelling per level, so "level:warning" finds Caddy's "warn" too.
+        out.level = if lvl == "warn" { "warning" } else if lvl == "err" { "error" } else if lvl == "crit" { "critical" } else { lvl }
+      } else {
+        out.level = if match(line, r'(?i)\b(error|fatal|panic|traceback|exception)\b') {
+          "error"
+        } else if match(line, r'(?i)\bwarn(ing)?\b') { "warning" } else { "info" }
+      }
+
+      # Last line of defence; our own code and Caddy's filters never write these in the
+      # first place. Over every string field, not just the message (tracebacks,
+      # nested request fields): random ids and tokens (22+ url-safe characters with
+      # upper, lower and digits), and the last part of IPv4 addresses.
+      out.message = msg
+      out = remove!(out, ["request", "headers"])
+      out = remove!(out, ["resp_headers"])
+      . = map_values(out, recursive: true) -> |v| {
+        if is_string(v) {
+          s = replace_with(string!(v), r'[A-Za-z0-9_-]{22,}') -> |m| {
+            t = m.string
+            if match(t, r'[0-9]') && match(t, r'[a-z]') && match(t, r'[A-Z]') { "<id>" } else { t }
+          }
+          replace(s, r'\b(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}\b', "$1.0")
+        } else { v }
+      }
+
+sinks:
+  victorialogs:
+    type: elasticsearch
+    inputs: [clean]
+    endpoints: ["http://victorialogs:9428/insert/elasticsearch/"]
+    mode: bulk
+    api_version: v8
+    compression: gzip
+    healthcheck:
+      enabled: false
+    request:
+      headers:
+        VL-Msg-Field: message
+        VL-Time-Field: timestamp
+        VL-Stream-Fields: service      # one stream per container: fast "service:app" queries
+    buffer:
+      type: memory
+      max_events: 5000
+      when_full: block                 # VictoriaLogs down? stop reading; Docker keeps the files
+
+  metrics:
+    type: prometheus_exporter
+    inputs: [vector_metrics]
+    address: 0.0.0.0:9598

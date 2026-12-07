@@ -1,0 +1,16 @@
+{
+  "name": "herugo",
+  "version": "1.0.0",
+  "description": "PDF editor that works in the browser, with end-to-end encrypted sharing and OCR",
+  "type": "module",
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs"
+  },
+  "license": "AGPL-3.0-or-later",
+  "dependencies": {
+    "@cantoo/pdf-lib": "2.11.1",
+    "@fontsource-variable/instrument-sans": "5.3.0",
+    "pdfjs-dist": "6.3.289"
+  },
+  "private": true
+}

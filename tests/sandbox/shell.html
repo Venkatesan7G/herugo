@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- The shell side: keeps the keys and the network, embeds the editor sandboxed. -->
+<meta charset="utf-8">
+<!-- mode=opaque: same host, sandbox without allow-same-origin (an opaque origin).
+     mode=origin: the editor on a second origin (here 127.0.0.1 vs localhost), sandboxed
+     but keeping that origin, which is safe because it isn't the shell's origin. -->
+<script type="module">
+  const mode = new URLSearchParams(location.search).get("mode") || "opaque";
+  const ed = document.createElement("iframe");
+  ed.width = 700; ed.height = 900;
+  ed.sandbox = mode === "opaque" ? "allow-scripts" : "allow-scripts allow-same-origin";
+  ed.src = mode === "opaque" ? "frame.html?mode=opaque" : `http://127.0.0.1:${location.port}/tests/sandbox/frame.html?mode=origin`;
+  document.body.append(ed);
+  const files = Promise.all([
+    fetch(new URLSearchParams(location.search).get("pdf")).then((r) => r.arrayBuffer()),
+    fetch("../../site/vendor/pdfjs/pdf.worker.mjs").then((r) => r.arrayBuffer()),
+  ]);
+  addEventListener("message", async (e) => {
+    if (e.source !== ed.contentWindow) return;                   // only our frame
+    if (e.data.type === "ready") {
+      const [pdf, worker] = await files;
+      ed.contentWindow.postMessage({ type: "open", pdf, worker, origin: location.origin }, "*", [pdf, worker]);
+    }
+    if (e.data.type === "report") window.sandboxReport = e.data.report;
+  });
+</script>

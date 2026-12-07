@@ -1,0 +1,31 @@
+# Alertmanager: takes firing alerts from vmalert and posts them to Slack.
+# The webhook URL is a secret file (secrets/slack_webhook_url), never in this file.
+# Make one: Slack → your workspace → Apps → "Incoming WebHooks" (or a Slack app with
+# incoming webhooks) → pick a channel → copy the URL into secrets/slack_webhook_url,
+# then: docker compose restart alertmanager
+#
+# Check this file: docker compose run --rm --entrypoint amtool alertmanager check-config /etc/alertmanager/alertmanager.yml
+
+route:
+  receiver: slack
+  group_by: [alertname, service]
+  group_wait: 30s          # collect alerts that fire together into one message
+  group_interval: 5m
+  repeat_interval: 4h      # still broken? say so again every 4 hours
+
+receivers:
+  - name: slack
+    slack_configs:
+      - api_url_file: /run/secrets/slack_webhook_url
+        send_resolved: true
+        title: '{{ if eq .Status "firing" }}🔴{{ else }}✅{{ end }} {{ .CommonLabels.alertname }}{{ if .CommonLabels.service }} · {{ .CommonLabels.service }}{{ end }}'
+        text: >-
+          {{ range .Alerts }}*{{ .Annotations.summary }}*{{ if .Annotations.fix }}
+          Fix: {{ .Annotations.fix }}{{ end }}
+          {{ end }}
+
+# A critical alert silences the matching warning, so one problem is one message.
+inhibit_rules:
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [service]

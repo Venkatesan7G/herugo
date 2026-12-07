@@ -1,0 +1,79 @@
+#cloud-config
+# Hardening for a fresh Ubuntu 24.04 server, applied once at first boot.
+# Hetzner Cloud → Create server → "Cloud config": paste this file, after replacing the
+# ssh key below with yours (cat ~/.ssh/id_ed25519.pub on your laptop).
+#
+# What it does:
+#   - a user "herugo" that logs in with your key only; root and passwords can't log in
+#   - SSH: no passwords, no root, only local port forwarding (for the Grafana tunnel)
+#   - fail2ban against SSH guessing; automatic security updates
+#   - Docker from Docker's own repository, with log rotation
+# Ports are closed by the Hetzner Cloud Firewall (outside the server), not by ufw:
+# Docker writes its own iptables rules and walks straight past ufw. See DEPLOY.md.
+
+users:
+  - name: herugo
+    shell: /bin/bash
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"      # key-only login, so no password to type for sudo
+    lock_passwd: true
+    ssh_authorized_keys:
+      - "ssh-ed25519 AAAA...REPLACE_WITH_YOUR_PUBLIC_KEY you@laptop"
+
+disable_root: true
+ssh_pwauth: false
+package_update: true
+package_upgrade: true
+packages: [ca-certificates, curl, git, fail2ban, unattended-upgrades]
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-herugo.conf
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PubkeyAuthentication yes
+      AllowUsers herugo
+      X11Forwarding no
+      AllowAgentForwarding no
+      AllowTcpForwarding local
+      MaxAuthTries 3
+      LoginGraceTime 20
+      ClientAliveInterval 300
+  - path: /etc/fail2ban/jail.d/sshd.local
+    content: |
+      [sshd]
+      enabled = true
+      maxretry = 5
+      findtime = 10m
+      bantime = 1h
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+  - path: /etc/docker/daemon.json
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": { "max-size": "10m", "max-file": "3" },
+        "live-restore": true,
+        "userland-proxy": false
+      }
+  - path: /etc/sysctl.d/90-herugo.conf
+    content: |
+      net.ipv4.tcp_syncookies = 1
+      net.ipv4.conf.all.accept_redirects = 0
+      net.ipv6.conf.all.accept_redirects = 0
+      net.ipv4.conf.all.send_redirects = 0
+      net.ipv4.conf.all.rp_filter = 1
+      kernel.kptr_restrict = 2
+      kernel.dmesg_restrict = 1
+
+runcmd:
+  - [sh, -c, "install -m 0755 -d /etc/apt/keyrings && curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc && chmod a+r /etc/apt/keyrings/docker.asc"]
+  - [sh, -c, 'echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" > /etc/apt/sources.list.d/docker.list']
+  - [sh, -c, "apt-get update && apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"]
+  - [usermod, -aG, docker, herugo]
+  - [sysctl, --system]
+  - [systemctl, enable, --now, fail2ban]
+  - [systemctl, restart, ssh]
