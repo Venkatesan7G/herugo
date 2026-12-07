@@ -17,7 +17,7 @@ This is a private working project that is now public, not a one-off code drop.
   and a quiet repo doesn't mean the project is abandoned.
 - **Current stage:** alpha, deployed and being tested on a server. The service URL will be
   added here once access opens up.
-- **Target:** full functionality by Q1 2027. That is a goal, not a promise.
+- **Target:** full functionality by Q1 2027.
 - **Issues and pull requests** are welcome, but replies may be slow.
 
 ## Run it
