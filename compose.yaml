@@ -302,7 +302,7 @@ services:
   # "${DOCKER_DATA_ROOT:-/var/lib/docker}:/var/lib/docker:ro" below.
   cadvisor:
     <<: *hardened
-    image: ghcr.io/google/cadvisor:v0.60.6
+    image: ghcr.io/google/cadvisor:v0.61.1
     read_only: true
     command:
       - --docker=tcp://docker-proxy:2375
