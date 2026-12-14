@@ -1,6 +1,6 @@
 # Grafana with the VictoriaLogs plugin built in, so it needs no internet at runtime.
 # Datasources and the Herugo dashboard are provisioned from files: nothing to click.
-FROM grafana/grafana:13.2.7@sha256:9fd7619deb8923fc422f2183c3f82fc8dc2f668fd2b54b087336f597cfd92b0d
+FROM grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
 
 ENV GF_PATHS_PLUGINS=/usr/share/grafana/plugins-herugo
 USER root
