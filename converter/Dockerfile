@@ -1,7 +1,7 @@
 # The converter: LibreOffice, OCRmyPDF + Tesseract, Ghostscript, pdf2docx, and a
 # 200-line standard-library HTTP server in front of them. Replaces Stirling-PDF,
 # which runs the same engines behind a large Java app we didn't need.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # Debian packages, no recommends. The fonts are metric-compatible stand-ins for the
 # ones Office documents name (Calibri → Carlito, Cambria → Caladea, Arial/Times/
